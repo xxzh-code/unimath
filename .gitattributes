@@ -1,0 +1,8 @@
+# 统一换行符，避免 Windows 上 CRLF 把 fixture 弄脏
+* text=auto eol=lf
+
+# 生成物也按文本处理
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
