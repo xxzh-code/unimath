@@ -14,6 +14,7 @@
  */
 
 import { parse } from './parse.js';
+import { getSpan } from './ast.js';
 import { ParseError } from './errors.js';
 import {
   CHAR_OPERATORS,
@@ -539,6 +540,14 @@ function fail(code, at, message) {
   throw new EncodeError(code, at, message);
 }
 
+/**
+ * 序列化期错误的 `at`：有 span 的节点用它，否则用 [0, 0] 哨兵，
+ * 由 encode() 入口回退成整式范围 `[0, source.length]`。
+ */
+function nodeAt(node) {
+  return getSpan(node) ?? [0, 0];
+}
+
 function operatorChar(op) {
   const direct = charOf(op);
   if (direct !== null) return direct;
@@ -771,7 +780,7 @@ function serializeSym(node, ctx) {
     if (cp === null) {
       fail(
         'STYLE_UNAVAILABLE',
-        [0, 0],
+        nodeAt(node),
         `风格 ${ctx.style} 没有希腊字母 \\${name} 的码位；最接近的可得写法是默认斜体 \\${name}`,
       );
     }
@@ -784,7 +793,7 @@ function serializeSym(node, ctx) {
     if (cp === null) {
       fail(
         'STYLE_UNAVAILABLE',
-        [0, 0],
+        nodeAt(node),
         `风格 ${ctx.style} 没有字母 '${name}' 的码位（§5.5 的归属冲突或风格不适用）`,
       );
     }
@@ -1247,8 +1256,17 @@ export function encode(source, options) {
     unicode = finalizeOutput(annotated);
   } catch (error) {
     if (error instanceof EncodeError) {
-      // AST 节点没有位置信息；序列化期错误只能给整式范围。
-      const at = error.at[0] === 0 && error.at[1] === 0 ? [0, source.length] : error.at;
+      // STYLE_UNAVAILABLE 由失败节点带出 span；其余序列化错误仍用 [0,0] 哨兵，
+      // 回退为整式范围。lossy 的 span 基于剥离后的串，因此还要映射回原串坐标。
+      const hasSpan = error.at[0] !== 0 || error.at[1] !== 0;
+      let at;
+      if (!hasSpan) {
+        at = [0, source.length];
+      } else if (origins === null) {
+        at = [error.at[0], error.at[1]];
+      } else {
+        at = mapParseRange(error.at, origins, source.length);
+      }
       return {
         ok: false,
         error: error.code,

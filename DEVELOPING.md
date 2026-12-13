@@ -4,7 +4,7 @@
 
 > 面向使用者的说明见根目录 [README.md](README.md)；本文讲架构、取舍和"为什么这么设计"。
 
-**状态：M1–M5 完成——parse / encode / decode / visual / named 全链路可用（2026-12-13）。**
+**状态：全链路完成（2026-12-13）——parse / encode / decode / visual / named / span。**
 
 ## 一句话
 

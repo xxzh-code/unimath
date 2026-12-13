@@ -96,6 +96,42 @@ export function named(name, args) {
   return { type: 'named', name, args };
 }
 
+/**
+ * 给节点记录源码区间 [start, end)（字符下标）。
+ *
+ * span 是**不可枚举**的自有属性：`deepStrictEqual`、`JSON.stringify` 与对象
+ * 展开都看不到它，因此不会改变既有 AST 的对外形状。重复调用会覆盖旧值。
+ *
+ * @param {object} node AST 节点
+ * @param {number} start 起始下标（含）
+ * @param {number} end 结束下标（不含）
+ * @returns {object} 同一个节点，便于链式调用
+ */
+export function setSpan(node, start, end) {
+  Object.defineProperty(node, 'span', {
+    value: [start, end],
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return node;
+}
+
+/**
+ * 读取节点的源码区间。没有记录（或形状不对）时返回 null。
+ * 返回值是副本，调用方改动它不会影响节点。
+ *
+ * @param {object} node AST 节点
+ * @returns {[number, number] | null}
+ */
+export function getSpan(node) {
+  if (node === null || typeof node !== 'object') return null;
+  if (!Object.hasOwn(node, 'span')) return null;
+  const span = node.span;
+  if (!Array.isArray(span) || span.length !== 2) return null;
+  return [span[0], span[1]];
+}
+
 /** 聚合对象，便于 `ast.binary(...)` 风格调用。 */
 export const ast = Object.freeze({
   num,

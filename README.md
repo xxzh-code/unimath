@@ -39,10 +39,11 @@ isEncodable('\\begin{matrix}'); // false
 
 ```js
 encode('\\mathbb{\\pi}');
-// { ok: false, error: 'STYLE_UNAVAILABLE', at: [0, 13], message: '双线体没有希腊字母码位…' }
+// { ok: false, error: 'STYLE_UNAVAILABLE', at: [8, 11], message: '双线体没有希腊字母码位…' }
 ```
 
-`at` 是源文本里的码位区间（`[start, end)`），可以直接用来画错误下划线。
+`at` 是源文本里的码位区间（`[start, end)`），可以直接用来画错误下划线；
+`STYLE_UNAVAILABLE` 指向失败的那个符号，其余编码期错误仍回退为整式范围。
 
 ## 三档输出
 
@@ -83,10 +84,10 @@ encode('\\frac{a}{b}', { profile: 'visual', stacking: true }); // 三行
 ## 质量
 
 ```
-415 条测试，全绿
+428 条测试，全绿
   ├─ 随机往返 1000 次（固定种子，深度 ≤3）
   ├─ 手写公式清单 21 条（每条对应一次真实事故）
-  └─ 六个单元测试套件：parse / encode / decode / tables / visual / named
+  └─ 七个单元测试套件：parse / encode / decode / tables / visual / named / span
 ```
 
 数据表由 UCD 生成，构建脚本幂等；CI 在 Node 20/22/24 上跑测试并校验生成物。

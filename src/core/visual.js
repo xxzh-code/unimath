@@ -327,10 +327,13 @@ export function visualEncode(source, options, helpers) {
       : visualRow(ast, helpers);
   } catch (error) {
     if (error instanceof EncodeError) {
+      // 与严格档一致：带 span 的错误（STYLE_UNAVAILABLE）保留精确位置；
+      // 其余序列化错误仍用 [0,0] 哨兵，回退成整式范围。
+      const hasSpan = error.at[0] !== 0 || error.at[1] !== 0;
       return {
         ok: false,
         error: error.code,
-        at: [0, source.length],
+        at: hasSpan ? [error.at[0], error.at[1]] : [0, source.length],
         message: error.message,
       };
     }

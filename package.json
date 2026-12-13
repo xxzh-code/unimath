@@ -1,6 +1,6 @@
 {
   "name": "unimath",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Reversible Unicode math codec: ASCII LaTeX subset ⇄ Unicode text",
   "type": "module",
   "private": true,

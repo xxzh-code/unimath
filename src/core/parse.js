@@ -19,6 +19,7 @@ import {
   nary,
   num,
   script,
+  setSpan,
   sqrt,
   style,
   sym,
@@ -111,6 +112,11 @@ class Parser {
 
   range(token) {
     return [token.start, token.end];
+  }
+
+  /** 最近一个已消费 token 的结束位置；用于给复合节点取右边界。 */
+  lastEnd() {
+    return this.tokens[Math.max(0, this.index - 1)].end;
   }
 
   describe(token) {
@@ -316,7 +322,8 @@ class Parser {
 
       case 'sym':
         this.consume();
-        return sym(token.value);
+        // 单字母标识符：span 就是该字符在源里的区间。
+        return setSpan(sym(token.value), token.start, token.end);
 
       case 'char':
         if (token.value === '{') {
@@ -399,7 +406,8 @@ class Parser {
 
     switch (info.kind) {
       case COMMAND_KINDS.SYM:
-        return sym(info.name);
+        // 希腊字母 / 常数命令：span 覆盖整个命令（如 `\pi`）。
+        return setSpan(sym(info.name), token.start, token.end);
 
       case COMMAND_KINDS.GROUP_OPEN: {
         const body = this.parseRow(STOP_ESCAPED_BRACE);
@@ -628,6 +636,7 @@ class Parser {
   }
 
   parseStyle(commandToken, info) {
+    let node;
     if (this.isChar('{')) {
       const argument = this.parseBracedGroup(`\\${commandToken.value} 的参数`);
       if (argument.body.length === 0) {
@@ -637,12 +646,15 @@ class Parser {
           `\\${commandToken.value} 的样式作用对象不能为空`,
         );
       }
-      return style(info.variant, argument.body);
+      node = style(info.variant, argument.body);
+    } else {
+      node = style(
+        info.variant,
+        this.parseSingleAtomArgument(`\\${commandToken.value}`),
+      );
     }
-    return style(
-      info.variant,
-      this.parseSingleAtomArgument(`\\${commandToken.value}`),
-    );
+    // 整个 `\command{…}`（或单 atom 形式）在源里的范围。
+    return setSpan(node, commandToken.start, this.lastEnd());
   }
 
   parseFunc(commandToken, info) {
