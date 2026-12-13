@@ -2,7 +2,7 @@
  * M1 AST 节点构造函数与遍历。
  *
  * 节点形状以 internal/00-施工计划.md §5.2 为准；这里不添加任何计划外字段。
- * `named` 类型保留给 M2（matrix / cases / overbrace），M1 的 parse() 不产生它。
+ * `named` 类型对应 04 §17 的命名结构（matrix / cases / overbrace）。
  */
 
 /** 所有节点类型。 */
@@ -88,7 +88,10 @@ export function text(value) {
   return { type: 'text', value };
 }
 
-/** 命名结构（M1 保留，不产生）。 */
+/**
+ * 命名结构（04 §17）。args 是槽数组：矩阵类每个槽是一行（行内元素是单元格
+ * 节点），overbrace 是 [body, label]，无标签时只有 [body]。
+ */
 export function named(name, args) {
   return { type: 'named', name, args };
 }

@@ -12,8 +12,8 @@ export { encode, checkAlphabet, alphabetViolation } from './core/encode.js';
 export { decode } from './core/decode.js';
 export { parse } from './core/parse.js';
 
-/** 编码格式版本。支持列表只增不删；删减即破坏性变更，此值递增。 */
-export const FORMAT_VERSION = 3;
+/** 编码格式版本。词汇的任何扩展都递增，不只删减——新增保留字会改变旧解码器的理解。 */
+export const FORMAT_VERSION = 4;
 
 /**
  * 判断一段源文本能否被编码，等价于 `encode(source, options).ok`。

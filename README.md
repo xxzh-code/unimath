@@ -65,6 +65,7 @@ encode('\\frac{a}{b}', { profile: 'visual', stacking: true }); // 三行
 
 - 关系、集合、逻辑、箭头、微积分、线性代数（单行）
 - 上下标、分式、根式、重音、函数、文本片段
+- 矩阵、cases、overbrace（编码为 `matrix(…)` / `cases(…)` / `overbrace(…)`）
 - 13 种拉丁字体风格、5 种希腊、5 种数字，含 Unicode 空洞回退
 
 ## 做不到什么
@@ -72,7 +73,7 @@ encode('\\frac{a}{b}', { profile: 'visual', stacking: true }); // 三行
 | 做不到 | 说明 |
 | --- | --- |
 | 真正的堆叠分式 | 只能 `𝑎⁄𝑏` |
-| 矩阵、多行对齐 | `encode` 明确拒绝，不静默降级 |
+| 多行对齐（`align`） | 多条公式请分开写 |
 | 伸缩括号、根号横线 | Unicode 没有这种能力 |
 | `∑` 的上下限上下排列 | 只能 `∑ᵢ₌₁ⁿ`（`visual` + `stacking` 可堆叠） |
 | 正体希腊 `\mathrm{\alpha}` | 拒绝，避免与拉丁字母混淆 |
@@ -82,10 +83,10 @@ encode('\\frac{a}{b}', { profile: 'visual', stacking: true }); // 三行
 ## 质量
 
 ```
-369 条测试，全绿
+415 条测试，全绿
   ├─ 随机往返 1000 次（固定种子，深度 ≤3）
   ├─ 手写公式清单 21 条（每条对应一次真实事故）
-  └─ 五个单元测试套件：parse / encode / decode / tables / visual
+  └─ 六个单元测试套件：parse / encode / decode / tables / visual / named
 ```
 
 数据表由 UCD 生成，构建脚本幂等；CI 在 Node 20/22/24 上跑测试并校验生成物。

@@ -228,6 +228,23 @@ function serialize(node) {
     case 'text':
       return `\\text{${node.value}}`;
 
+    case 'named': {
+      // 04 §17.2：矩阵类回到 `\begin{NAME}cell&cell\\row\end{NAME}`，
+      // overbrace 回到 `\overbrace{body}^{label}`。
+      if (node.name === 'overbrace') {
+        if (node.args.length === 0 || node.args.length > 2) {
+          throw new RangeError('toLatex：overbrace 节点需要 1 或 2 个槽');
+        }
+        const base = `\\overbrace{${serializeRow(node.args[0])}}`;
+        if (node.args.length === 1) return base;
+        return `${base}^{${serializeRow(node.args[1])}}`;
+      }
+      const body = node.args
+        .map((row) => row.map((cell) => serialize(cell)).join('&'))
+        .join('\\\\');
+      return `\\begin{${node.name}}${body}\\end{${node.name}}`;
+    }
+
     default:
       throw new RangeError(`toLatex：节点类型 '${node.type}' 没有 LaTeX 写法`);
   }

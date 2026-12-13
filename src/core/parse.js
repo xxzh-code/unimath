@@ -15,6 +15,7 @@ import {
   frac,
   func,
   group,
+  named,
   nary,
   num,
   script,
@@ -28,6 +29,8 @@ import {
   CHAR_OPERATORS,
   COMMAND_KINDS,
   IMPLICIT_MUL_OP,
+  MAX_NAMED_DEPTH,
+  NAMED_ENVIRONMENTS,
   PRECEDENCE,
   getCommand,
   isAtomStartCommand,
@@ -50,6 +53,9 @@ const STOP_ESCAPED_BRACE = Object.freeze([CMD('}')]);
 const STOP_RPAREN = Object.freeze([CHAR(')')]);
 const STOP_RBRACKET = Object.freeze([CHAR(']')]);
 
+/** 环境单元格的终止符（04 §17.2）：列 `&`、行 `\\`、环境结束 `\end`。 */
+const STOP_ENV_CELL = Object.freeze([CHAR('&'), CMD('\\'), CMD('end')]);
+
 /**
  * 解析一行 LaTeX（不含 $ 定界）。
  *
@@ -70,6 +76,8 @@ class Parser {
     this.tokens = tokens;
     this.index = 0;
     this.depth = 0;
+    // 04 §17.5：命名结构（矩阵/cases/overbrace）另有独立的嵌套上限 2。
+    this.namedDepth = 0;
   }
 
   parseAll() {
@@ -444,6 +452,20 @@ class Parser {
       case COMMAND_KINDS.TEXT:
         return this.parseText(token);
 
+      case COMMAND_KINDS.ENV_BEGIN:
+        return this.parseEnvironment(token);
+
+      case COMMAND_KINDS.ENV_END:
+        fail(
+          'UNEXPECTED_TOKEN',
+          this.range(token),
+          "没有匹配的 '\\begin{…}' 的 '\\end{…}'",
+        );
+        break;
+
+      case COMMAND_KINDS.OVERBRACE:
+        return this.parseOverbrace();
+
       default:
         fail(
           'UNSUPPORTED_COMMAND',
@@ -771,6 +793,187 @@ class Parser {
     const value = this.source.slice(open.end, close.start);
     this.index = cursor + 1;
     return text(value);
+  }
+
+  // ------------------------------------------------------------------
+  // 命名结构（04 §17）
+  // ------------------------------------------------------------------
+
+  /**
+   * `\begin{NAME}` … `\end{NAME}` → `named(NAME, 行数组)`。
+   * args 的形状按 04 §17.3 的 `Node[][]`：每个元素是一行，行内每个元素是一个
+   * 单元格节点。空单元格 / 空行在 04 §17.2 点名要 `NOT_ENCODABLE`，这里直接抛，
+   * encode 捕获后原样返回（parse 的失败码会进入 `encode().error`）。
+   */
+  parseEnvironment(beginToken) {
+    this.namedDepth += 1;
+    if (this.namedDepth > MAX_NAMED_DEPTH) {
+      this.namedDepth -= 1;
+      fail(
+        'DEPTH_LIMIT',
+        this.range(beginToken),
+        `命名结构嵌套超过 ${MAX_NAMED_DEPTH} 层`,
+      );
+    }
+
+    try {
+      const { name, at } = this.readEnvironmentName('begin');
+      if (!NAMED_ENVIRONMENTS.includes(name)) {
+        fail(
+          'UNSUPPORTED_COMMAND',
+          at,
+          `不支持的环境名 '${name}'；04 §17.1 只接受 ${NAMED_ENVIRONMENTS.join(' / ')}`,
+        );
+      }
+      const rows = this.parseEnvironmentBody(beginToken, name);
+      return named(name, rows);
+    } finally {
+      this.namedDepth -= 1;
+    }
+  }
+
+  /** 读取 `{NAME}`；返回环境名与名字在源里的区间。 */
+  readEnvironmentName(label) {
+    const open = this.peek();
+    if (open.type !== 'char' || open.value !== '{') {
+      this.missingArgument(`\\${label} 后缺少 {环境名}`, open);
+    }
+    this.consume();
+
+    let name = '';
+    let first = null;
+
+    for (;;) {
+      const token = this.peek();
+      if (token.type === 'eof') {
+        fail(
+          'UNEXPECTED_TOKEN',
+          this.range(open),
+          `未闭合的 {环境名}：\\${label}{…} 缺少 }`,
+        );
+      }
+      if (token.type === 'char' && token.value === '}') {
+        this.consume();
+        if (first === null) {
+          fail('UNEXPECTED_TOKEN', this.range(open), '环境名不能为空');
+        }
+        return { name, at: [first.start, token.end] };
+      }
+      if (token.type !== 'sym') {
+        fail(
+          'UNEXPECTED_TOKEN',
+          this.range(token),
+          '环境名只能由 ASCII 字母组成',
+        );
+      }
+      if (first === null) first = token;
+      name += token.value;
+      this.consume();
+    }
+  }
+
+  /** 循环读取单元格，直到同名 `\end{NAME}`。 */
+  parseEnvironmentBody(beginToken, name) {
+    const rows = [];
+    let cells = [];
+
+    for (;;) {
+      const cell = this.parseRow(STOP_ENV_CELL);
+      if (cell.length === 0) {
+        const token = this.peek();
+        fail(
+          'NOT_ENCODABLE',
+          this.range(token),
+          `${name} 里不能有空单元格或空行（04 §17.2）`,
+        );
+      }
+      if (cell.length !== 1) {
+        // parseRow 一次只返回一个完整表达式；这里防御的是未来语法改动。
+        fail(
+          'UNEXPECTED_TOKEN',
+          this.range(this.peek()),
+          `${name} 的一个单元格必须是单个表达式`,
+        );
+      }
+      cells.push(cell[0]);
+      const token = this.peek();
+
+      if (token.type === 'char' && token.value === '&') {
+        this.consume();
+        continue;
+      }
+
+      if (token.type === 'command' && token.value === '\\') {
+        this.consume();
+        rows.push(cells);
+        cells = [];
+        continue;
+      }
+
+      if (token.type === 'command' && token.value === 'end') {
+        this.consume();
+        const end = this.readEnvironmentName('end');
+        if (end.name !== name) {
+          fail(
+            'UNEXPECTED_TOKEN',
+            end.at,
+            `\\begin{${name}} 必须以 \\end{${name}} 结束，却遇到了 \\end{${end.name}}`,
+          );
+        }
+        rows.push(cells);
+        return rows;
+      }
+
+      if (token.type === 'eof') {
+        fail(
+          'UNEXPECTED_TOKEN',
+          this.range(beginToken),
+          `未闭合的 \\begin{${name}}：缺少 \\end{${name}}`,
+        );
+      }
+
+      fail(
+        'UNEXPECTED_TOKEN',
+        this.range(token),
+        `此处应为 '&'、'\\\\' 或 \\end{${name}}，却遇到了 ${this.describe(token)}`,
+      );
+    }
+  }
+
+  /**
+   * `\overbrace{body}` 或 `\overbrace{body}^{label}` → `named('overbrace', args)`。
+   * 标签只允许一个槽；第二个 `^` 按 04 §17.5 视为重复上标。
+   */
+  parseOverbrace() {
+    const argument = this.parseBracedGroup('\\overbrace 的主体');
+    if (argument.body.length === 0) {
+      fail(
+        'MISSING_ARGUMENT',
+        this.range(argument.open),
+        '\\overbrace 的主体不能为空',
+      );
+    }
+
+    const args = [argument.body];
+    let label = null;
+
+    for (;;) {
+      const token = this.peek();
+      if (token.type !== 'char' || token.value !== '^') break;
+      this.consume();
+
+      if (label !== null) {
+        fail(
+          'DUPLICATE_SCRIPT',
+          this.range(token),
+          '\\overbrace 只能有一个标签；第二个 ^ 出现在这里',
+        );
+      }
+      label = this.parseScriptArgument(token);
+    }
+
+    if (label !== null) args.push(label);
+    return named('overbrace', args);
   }
 
   // ------------------------------------------------------------------

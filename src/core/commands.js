@@ -5,8 +5,8 @@
  *   - \overline：节点类型 accent 明确有 overline，§6.5 也把它当重音回退；
  *   - \text：§4.5 已把它升入严格层，节点类型 text 明确存在。
  *
- * M1 不收录 \begin / \end / \overbrace / matrix / cases：按 lead 的接口决定，
- * 这些命名结构留到 M2，与编码格式一起定；M1 遇到它们按未知命令处理。
+ * 命名结构（04 §17）：\begin / \end 是环境定界控制字，\overbrace 是独立的
+ * 命名结构命令；环境名本身只认 NAMED_ENVIRONMENTS 白名单。
  *
  * 优先级：契约 §6.1 只钉死了 关系 < 加减 < 乘除 < 隐式乘 < 一元 < 上下标 < 原子。
  * 逻辑与集合命令不在表里逐项出现，这里按通常数学惯例放：
@@ -38,7 +38,28 @@ export const COMMAND_KINDS = Object.freeze({
   TEXT: 'text',
   GROUP_OPEN: 'groupOpen',
   GROUP_CLOSE: 'groupClose',
+  ENV_BEGIN: 'envBegin',
+  ENV_END: 'envEnd',
+  OVERBRACE: 'overbrace',
 });
+
+/**
+ * 04 §17.1 的环境名白名单。
+ * `\begin{NAME}` 只接受这五个；`\end{NAME}` 必须与 `\begin{NAME}` 同名。
+ */
+export const NAMED_ENVIRONMENTS = Object.freeze([
+  'matrix',
+  'pmatrix',
+  'bmatrix',
+  'vmatrix',
+  'cases',
+]);
+
+/** 命名结构名（04 §17.3）：五个环境 + overbrace。也是 04 §17.4 的保留字。 */
+export const NAMED_NAMES = Object.freeze([...NAMED_ENVIRONMENTS, 'overbrace']);
+
+/** 04 §17.5：命名结构嵌套深度上限（矩阵套矩阵最多两层）。 */
+export const MAX_NAMED_DEPTH = 2;
 
 /** 小写希腊字母：\alpha … \omega。 */
 export const GREEK_NAMES = Object.freeze([
@@ -243,6 +264,11 @@ function makeCommandTable() {
 
   table.text = { kind: COMMAND_KINDS.TEXT };
 
+  // 命名结构（04 §17）：\begin{…} / \end{…} / \overbrace{…}。
+  table.begin = { kind: COMMAND_KINDS.ENV_BEGIN };
+  table.end = { kind: COMMAND_KINDS.ENV_END };
+  table.overbrace = { kind: COMMAND_KINDS.OVERBRACE };
+
   // 转义花括号是控制符号：\{ 与 \}。
   table['{'] = {
     kind: COMMAND_KINDS.GROUP_OPEN,
@@ -274,6 +300,10 @@ function finalizeCommandTable(table) {
       case COMMAND_KINDS.FUNC:
       case COMMAND_KINDS.TEXT:
         info.args = 1;
+        break;
+      case COMMAND_KINDS.OVERBRACE:
+        // 主体必选，标签可选（04 §17.3）。
+        info.args = 2;
         break;
       default:
         info.args = 0;
@@ -345,6 +375,8 @@ export function isAtomStartCommand(info) {
     case COMMAND_KINDS.FUNC:
     case COMMAND_KINDS.TEXT:
     case COMMAND_KINDS.GROUP_OPEN:
+    case COMMAND_KINDS.ENV_BEGIN:
+    case COMMAND_KINDS.OVERBRACE:
       return true;
     default:
       return false;

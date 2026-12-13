@@ -315,12 +315,12 @@ test('错误：未闭合 \\text', () => {
   expectError('\\text{a', 'UNEXPECTED_TOKEN', [5, 6]);
 });
 
-test('错误：M1 不实现 matrix，按未知命令处理', () => {
-  expectError('\\begin{matrix}', 'UNSUPPORTED_COMMAND', [0, 6]);
+test('错误：\\begin 缺少对应的 \\end', () => {
+  expectError('\\begin{matrix}a', 'UNEXPECTED_TOKEN', [0, 6]);
 });
 
-test('错误：M1 不实现 overbrace，按未知命令处理', () => {
-  expectError('\\overbrace{a}', 'UNSUPPORTED_COMMAND', [0, 10]);
+test('错误：\\overbrace 缺少主体', () => {
+  expectError('\\overbrace', 'MISSING_ARGUMENT', [10, 10]);
 });
 
 test('错误：嵌套过深触发 DEPTH_LIMIT', () => {

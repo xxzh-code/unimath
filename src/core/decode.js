@@ -33,6 +33,7 @@ import {
   frac,
   func,
   group,
+  named,
   nary,
   num,
   script,
@@ -57,7 +58,7 @@ import {
   TEXT_FUNC,
   accentMarkOfName,
 } from './alphabets.js';
-import { CHAR_OPERATORS, PRECEDENCE, getCommand } from './commands.js';
+import { CHAR_OPERATORS, MAX_NAMED_DEPTH, NAMED_NAMES, PRECEDENCE, getCommand } from './commands.js';
 import {
   PREC,
   isAtomicArgument,
@@ -284,6 +285,13 @@ export function scan(unicode) {
         i = literal.endAt;
         continue;
       }
+      // 命名结构（04 §17）：`matrix(` / `overbrace(` …。只有紧跟 '(' 时才是
+      // 命名函数形式；否则按普通 ASCII 字母流拆成单字母。
+      if (NAMED_NAMES.includes(run) && cps[j] === '(') {
+        tokens.push({ type: 'named', name: run, at: [i, j] });
+        i = j;
+        continue;
+      }
       if (run !== TEXT_FUNC && FUNC_NAMES.has(run)) {
         tokens.push({ type: 'func', name: run, at: [i, j] });
         i = j;
@@ -400,6 +408,18 @@ export function scan(unicode) {
       i += 1;
       continue;
     }
+    // 04 §17.2：`,` / `;` 只作命名结构的分隔符；扫描阶段先记 token，
+    // 出现位置是否合法由解析器判断（与 '/' 只允许出现在 ^(1/n) 同一策略）。
+    if (ch === ',') {
+      tokens.push({ type: 'comma', at: [i, i + 1] });
+      i += 1;
+      continue;
+    }
+    if (ch === ';') {
+      tokens.push({ type: 'semicolon', at: [i, i + 1] });
+      i += 1;
+      continue;
+    }
     if (ch === '^' || ch === '_') {
       tokens.push({ type: 'scriptmark', value: ch, at: [i, i + 1] });
       i += 1;
@@ -463,6 +483,12 @@ function describe(token) {
       return `函数 '${token.name}'`;
     case 'text':
       return 'text(...)';
+    case 'named':
+      return `命名结构 '${token.name}(…)'`;
+    case 'comma':
+      return "','";
+    case 'semicolon':
+      return "';'";
     case 'sup':
       return `上标 '${token.run}'`;
     case 'sub':
@@ -499,6 +525,7 @@ class DecoderParser {
     this.tokens = tokens;
     this.index = 0;
     this.depth = 0;
+    this.namedDepth = 0;
     this.slashDepth = 0;
     this.firstSlashAt = null;
     // encode 为“非原子参数”补的括号、以及结构回退 (…) 里的样式节点，
@@ -548,6 +575,14 @@ class DecoderParser {
     const node = this.parseRelation();
     const token = this.peek();
     if (token.type !== 'eof') {
+      // 04 §17.2：`,` / `;` 只作命名结构的分隔符，不能出现在普通公式里。
+      if (token.type === 'comma' || token.type === 'semicolon') {
+        fail(
+          'UNKNOWN_CODEPOINT',
+          token.at,
+          `'${token.type === 'comma' ? ',' : ';'}' 只能作为命名结构的参数分隔符`,
+        );
+      }
       fail('UNEXPECTED_TOKEN', token.at, `无法解析 ${describe(token)}`);
     }
     // 只允许出现在根指数换幂里的 '/'；没被 sqrt 吸收掉就是非法输入。
@@ -749,6 +784,18 @@ class DecoderParser {
         this.take();
         return text(token.value);
 
+      case 'named':
+        this.take();
+        return this.parseNamed(token);
+
+      case 'comma':
+      case 'semicolon':
+        fail(
+          'UNKNOWN_CODEPOINT',
+          token.at,
+          `'${token.type === 'comma' ? ',' : ';'}' 只能作为命名结构的参数分隔符`,
+        );
+
       case 'sqrt':
         this.take();
         return this.parseSqrt(token);
@@ -916,6 +963,157 @@ class DecoderParser {
       bodyNode = this.parseScript();
     }
     return nary(token.op, sub, sup, [bodyNode]);
+  }
+
+  // ------------------------------------------------------------------
+  // 命名结构（04 §17）
+  // ------------------------------------------------------------------
+
+  /**
+   * `name(…)` → `named(name, 槽数组)`。
+   *
+   * `,` / `;` 的分层靠递归下降完成：每个槽是完整表达式（parseRelation），
+   * 子结构（括号、嵌套命名结构、text(…)）在到达分隔符前已经被整体消费，
+   * 等价于契约要求的“按括号嵌套层数判断顶层、text(…) 整段跳过”。
+   */
+  parseNamed(nameToken) {
+    this.namedDepth += 1;
+    if (this.namedDepth > MAX_NAMED_DEPTH) {
+      this.namedDepth -= 1;
+      fail(
+        'DEPTH_LIMIT',
+        nameToken.at,
+        `命名结构嵌套超过 ${MAX_NAMED_DEPTH} 层`,
+      );
+    }
+
+    try {
+      const open = this.peek();
+      if (!(open.type === 'lpar' && open.open === '(')) {
+        fail('UNEXPECTED_TOKEN', nameToken.at, `${nameToken.name} 后必须是 '('`);
+      }
+      this.take();
+
+      const next = this.peek();
+      if (next.type === 'rpar') {
+        fail('MISSING_ARGUMENT', next.at, `${nameToken.name}(…) 不能为空`);
+      }
+      if (next.type === 'comma' || next.type === 'semicolon') {
+        fail(
+          'MISSING_ARGUMENT',
+          next.at,
+          `${nameToken.name}(…) 的第一个参数不能为空`,
+        );
+      }
+      if (next.type === 'eof') {
+        fail('UNEXPECTED_TOKEN', nameToken.at, `未闭合的 ${nameToken.name}(…)`);
+      }
+
+      return nameToken.name === 'overbrace'
+        ? this.parseOverbraceArguments(nameToken)
+        : this.parseMatrixArguments(nameToken);
+    } finally {
+      this.namedDepth -= 1;
+    }
+  }
+
+  /** 矩阵类：行用 `;`、列用 `,`（04 §17.2）。 */
+  parseMatrixArguments(nameToken) {
+    const rows = [];
+    let cells = [];
+
+    for (;;) {
+      const token = this.peek();
+      if (token.type === 'comma' || token.type === 'semicolon' || token.type === 'rpar') {
+        fail(
+          'UNEXPECTED_TOKEN',
+          token.at,
+          `${nameToken.name}(…) 里不能有空单元格（04 §17.2）`,
+        );
+      }
+      if (token.type === 'eof') {
+        fail('UNEXPECTED_TOKEN', nameToken.at, `未闭合的 ${nameToken.name}(…)`);
+      }
+
+      cells.push(this.parseRelation());
+      const separator = this.peek();
+      if (separator.type === 'comma') {
+        this.take();
+        continue;
+      }
+
+      if (separator.type === 'semicolon') {
+        this.take();
+        rows.push(cells);
+        cells = [];
+        const after = this.peek();
+        if (after.type === 'rpar' || after.type === 'semicolon') {
+          fail(
+            'UNEXPECTED_TOKEN',
+            after.at,
+            `${nameToken.name}(…) 里不能有空行（04 §17.2）`,
+          );
+        }
+        if (after.type === 'eof') {
+          fail('UNEXPECTED_TOKEN', nameToken.at, `未闭合的 ${nameToken.name}(…)`);
+        }
+        continue;
+      }
+
+      if (separator.type === 'rpar' && separator.close === ')') {
+        this.take();
+        rows.push(cells);
+        return named(nameToken.name, rows);
+      }
+
+      fail(
+        'UNEXPECTED_TOKEN',
+        separator.at,
+        `此处应为 ','、';' 或 ')'，却遇到了 ${describe(separator)}`,
+      );
+    }
+  }
+
+  /** overbrace：`overbrace(body)` 或 `overbrace(body,label)`。 */
+  parseOverbraceArguments(nameToken) {
+    const args = [[this.parseRelation()]];
+    let separator = this.peek();
+
+    if (separator.type === 'comma') {
+      this.take();
+      const next = this.peek();
+      if (next.type === 'rpar' || next.type === 'comma' || next.type === 'semicolon') {
+        fail('UNEXPECTED_TOKEN', next.at, 'overbrace(…) 的标签不能为空');
+      }
+      if (next.type === 'eof') {
+        fail('UNEXPECTED_TOKEN', nameToken.at, '未闭合的 overbrace(…)');
+      }
+      args.push([this.parseRelation()]);
+      separator = this.peek();
+      if (separator.type === 'comma' || separator.type === 'semicolon') {
+        fail(
+          'UNEXPECTED_TOKEN',
+          separator.at,
+          'overbrace(…) 最多接受主体与标签两个参数（04 §17.3）',
+        );
+      }
+    } else if (separator.type === 'semicolon') {
+      fail(
+        'UNEXPECTED_TOKEN',
+        separator.at,
+        'overbrace(…) 的参数用 , 分隔，不使用 ;',
+      );
+    }
+
+    if (!(separator.type === 'rpar' && separator.close === ')')) {
+      fail(
+        'UNEXPECTED_TOKEN',
+        separator.at,
+        `此处应为 ')'，却遇到了 ${describe(separator)}`,
+      );
+    }
+    this.take();
+    return named('overbrace', args);
   }
 
   // ------------------------------------------------------------------
@@ -1101,6 +1299,7 @@ class DecoderParser {
       case 'sqrt':
       case 'nary':
       case 'lpar':
+      case 'named':
         return true;
       default:
         return false;

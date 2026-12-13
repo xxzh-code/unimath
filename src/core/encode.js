@@ -19,6 +19,8 @@ import {
   CHAR_OPERATORS,
   COMMANDS,
   FUNCTION_NAMES,
+  NAMED_ENVIRONMENTS,
+  NAMED_NAMES,
   PRECEDENCE,
 } from './commands.js';
 import { charOf, OPERATORS } from './tables/operators.js';
@@ -194,9 +196,10 @@ const SUBSCRIPT = Object.freeze({
   x: 'ₓ',
 });
 
-/** 函数名与函数回退名都是保留字（04 §4.4 / §6.4）。 */
+/** 函数名、回退名与命名结构名都是保留字（04 §4.4 / §6.4 / §17.4）。 */
 const RESERVED_WORDS = new Set([
   ...FUNCTION_NAMES,
+  ...NAMED_NAMES,
   'vector',
   'overline',
   'underline',
@@ -745,8 +748,7 @@ function serialize(node, ctx) {
     case 'text':
       return serializeTextNode(node);
     case 'named':
-      fail('UNSUPPORTED_COMMAND', [0, 0], 'named 节点在 M2 不支持（解析层已拒绝）');
-      break;
+      return serializeNamed(node, ctx);
     default:
       fail('UNSUPPORTED_COMMAND', [0, 0], `未知节点类型 '${String(node.type)}'`);
   }
@@ -1084,6 +1086,62 @@ function serializeFunc(node, ctx) {
   // 空格是函数名的固定分隔符；参数是否带括号只由 argumentText 决定。
   const arg = argumentText([node.arg], ctx, node.arg);
   return `${MARK_FUNC_OPEN}${node.name}${MARK_FUNC_CLOSE} ${arg}`;
+}
+
+/**
+ * 命名结构（04 §17）：矩阵类 `name(cell,cell;row…)`，overbrace `overbrace(body[,label])`。
+ *
+ * 名字本身是保留字（§17.4），所以和函数名一样用标记屏蔽，交给 finalizeOutput；
+ * `,` / `;` 不设转义（§17.2）—— 表达式本身不产生它们，`text(…)` 是括号平衡结构。
+ */
+function serializeNamed(node, ctx) {
+  if (node.name === 'overbrace') return serializeOverbraceNamed(node, ctx);
+  if (!NAMED_ENVIRONMENTS.includes(node.name)) {
+    fail('UNSUPPORTED_COMMAND', [0, 0], `未知命名结构 '${String(node.name)}'`);
+  }
+
+  if (node.args.length === 0) {
+    fail('NOT_ENCODABLE', [0, 0], `${node.name} 至少需要一行`);
+  }
+
+  const rowTexts = [];
+  for (const row of node.args) {
+    if (row.length === 0) {
+      fail('NOT_ENCODABLE', [0, 0], `${node.name} 里不能有空行（04 §17.2）`);
+    }
+    const cellTexts = [];
+    for (const cell of row) {
+      // 04 §17.3：矩阵的每个单元格是一个节点；空单元格在 parse 已被拒绝，
+      // 这里再防一次手工构造的 AST。
+      if (cell === null || typeof cell !== 'object' || cell.type === undefined) {
+        fail('NOT_ENCODABLE', [0, 0], `${node.name} 里不能有空单元格（04 §17.2）`);
+      }
+      cellTexts.push(serialize(cell, ctx));
+    }
+    rowTexts.push(cellTexts.join(','));
+  }
+
+  return `${MARK_FUNC_OPEN}${node.name}${MARK_FUNC_CLOSE}(${rowTexts.join(';')})`;
+}
+
+function serializeOverbraceNamed(node, ctx) {
+  if (node.args.length === 0 || node.args.length > 2) {
+    fail('NOT_ENCODABLE', [0, 0], 'overbrace 只接受主体与一个可选标签（04 §17.3）');
+  }
+
+  const [body, label] = node.args;
+  if (body.length === 0) {
+    fail('NOT_ENCODABLE', [0, 0], 'overbrace 的主体不能为空');
+  }
+
+  let out = `${MARK_FUNC_OPEN}overbrace${MARK_FUNC_CLOSE}(${serializeRow(body, ctx)}`;
+  if (label !== undefined) {
+    if (label.length === 0) {
+      fail('NOT_ENCODABLE', [0, 0], 'overbrace 的标签不能为空');
+    }
+    out += `,${serializeRow(label, ctx)}`;
+  }
+  return `${out})`;
 }
 
 function serializeTextNode(node) {

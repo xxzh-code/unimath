@@ -8,7 +8,7 @@
  * `toJSON()` 给出契约要求的纯对象形状。
  */
 
-/** M1 只使用这六个错误码。 */
+/** M1 只使用这六个错误码；M3 增补命名结构的 §17.2 错误码。 */
 export const ERROR_CODES = Object.freeze({
   UNSUPPORTED_COMMAND: 'UNSUPPORTED_COMMAND',
   NON_ASCII: 'NON_ASCII',
@@ -16,6 +16,9 @@ export const ERROR_CODES = Object.freeze({
   MISSING_ARGUMENT: 'MISSING_ARGUMENT',
   DUPLICATE_SCRIPT: 'DUPLICATE_SCRIPT',
   DEPTH_LIMIT: 'DEPTH_LIMIT',
+  // 04 §17.2：矩阵 / cases 的空单元格、空行。契约点名这个码，parse 直接抛出，
+  // encode 捕获后原样返回，于是 isEncodable 与 encode().ok 仍严格一致。
+  NOT_ENCODABLE: 'NOT_ENCODABLE',
 });
 
 const VALID_CODES = new Set(Object.values(ERROR_CODES));
